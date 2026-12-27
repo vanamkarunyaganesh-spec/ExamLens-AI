@@ -1,1 +1,1 @@
-# ExamLens-AI
+# ExamLens AI
