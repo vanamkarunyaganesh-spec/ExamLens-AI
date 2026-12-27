@@ -10,13 +10,13 @@ Choose **Try demo** for five illustrative Digital Electronics papers. Open **Kar
 
 ## Analyze your own papers
 
-1. Select up to ten text-based PDFs for a single subject. Each file represents one paper. Scans require OCR first.
+1. Drop up to ten text PDFs or photos (JPG, PNG or WebP) for one subject. You can paste screenshots too. For image-only PDFs, upload the pages as photos. For a single photographed exam, add pages in order and check **Count all photos as pages of one paper**. PDFs always count separately.
 2. Expand the files to check extracted questions and marks. Correct the text, remove unwanted lines or add missed questions before analysis.
 3. Run the analyzer and expand a topic to see the source filename, page and marks. You can rename a topic. Request a Groq explanation for individual questions.
 
 ## How it works
 
-- React, Vite and PDF.js extract numbered questions in the browser. Only question strings go to the Python FastAPI analyzer. The local keyword option skips that request.
+- React and PDF.js extract numbered questions from text PDFs. Tesseract.js reads photos of printed English in a browser worker. The site serves its own English model and loads it on demand. Use upright, evenly lit photos and verify numbers and formulas. Blurry text and handwriting may be misread. Only question strings go to the Python FastAPI analyzer. The local keyword option skips that request.
 - A quantized [MiniLM sentence encoder](https://huggingface.co/Xenova/all-MiniLM-L6-v2) runs via ONNX Runtime. The API blends embedding cosine similarity with character TF-IDF similarity, retaining stronger lexical matches. It uses average-linkage agglomerative clustering so a subject need not have a predefined number of topics. If the weights are missing, TF-IDF runs alone.
 - The UI labels clusters using common terms. Topics sort by distinct paper count, then summed detected marks, then question count. High priority means at least 80% paper coverage. Medium starts at 50%. This measures past frequency and cannot predict the next exam.
 - The planner splits a daily time budget across ranked topics. Practice questions are sampled from the set. Quiz scores reflect self-assessment.

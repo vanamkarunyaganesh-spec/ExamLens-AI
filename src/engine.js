@@ -1,8 +1,50 @@
 export const API =
   import.meta.env?.VITE_API_URL || "https://examlens-ai-api.onrender.com";
+export function fileKind(file) {
+  if (file.size > 10 * 1024 * 1024) throw Error("Choose a file up to 10 MB.");
+  if (/\.pdf$/i.test(file.name)) return "pdf";
+  if (/\.(?:jpe?g|png|webp)$/i.test(file.name)) return "photo";
+  throw Error("Choose a PDF, JPG, PNG or WebP file.");
+}
+
+export function photoQuestions(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!/[a-z]{3}/i.test(text))
+    throw Error(
+      "No clear text found. Try a brighter, straight-on photo of the printed questions.",
+    );
+  const qs = parse(lines);
+  if (qs.length) return qs;
+  throw Error(
+    "No questions found. Crop the photo to show the question numbers and text clearly.",
+  );
+}
+
+// Multiple camera shots of one exam must only contribute one frequency vote.
+export function papersFromFiles(files, combine) {
+  const papers = [];
+  let photos,
+    page = 0;
+  for (const f of files) {
+    if (!combine || !f.photo) {
+      papers.push(f);
+      continue;
+    }
+    if (!photos) {
+      photos = { name: f.name + " + photos", qs: [] };
+      papers.push(photos);
+    }
+    page++;
+    photos.qs.push(...f.qs.map((q) => ({ ...q, page, source: f.name })));
+  }
+  return papers;
+}
+
 export async function readPaper(file) {
-  if (file.size > 10 * 1024 * 1024 || !/\.pdf$/i.test(file.name))
-    throw Error("Choose PDF files under 10 MB each.");
+  if (fileKind(file) !== "pdf") throw Error("Expected a PDF.");
   const pdf = await import("pdfjs-dist");
   pdf.GlobalWorkerOptions.workerSrc = (
     await import("pdfjs-dist/build/pdf.worker.min.mjs?url")
@@ -30,7 +72,7 @@ export async function readPaper(file) {
     }
     if (!questions.length)
       throw Error(
-        "No questions found. Use a text PDF with numbered questions. Scans need OCR first.",
+        "No questions found. Use a text PDF or upload the scanned pages as photos.",
       );
     return questions;
   } finally {
@@ -190,4 +232,15 @@ export function schedule(groups, days, minutes) {
         Math.floor(minutes / day.length) + (i < minutes % day.length ? 1 : 0),
     })),
   );
+}
+
+// Phone cameras and clipboard screenshots can all use the same filename.
+export function uniqueName(name, files) {
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  let label = name;
+  for (let n = 2; files.some((f) => f.name === label); n++)
+    label = stem + " (" + n + ")" + ext;
+  return label;
 }

@@ -2,6 +2,7 @@ import React, { useState as state, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ScanText,
+  Image as PhotoIcon,
   CalendarDays,
   GraduationCap,
   History,
@@ -37,7 +38,18 @@ import {
   Repeat2,
 } from "lucide-react";
 import { demo } from "./sample";
-import { API, readPaper, rank, group, localGroups, schedule } from "./engine";
+import {
+  API,
+  fileKind,
+  uniqueName,
+  photoQuestions,
+  papersFromFiles,
+  readPaper,
+  rank,
+  group,
+  localGroups,
+  schedule,
+} from "./engine";
 import "./style.css";
 
 function read(key, def) {
@@ -206,8 +218,8 @@ function App() {
               </aside>
             </div>
             <div className="privacy">
-              <ShieldCheck /> PDFs stay in your browser. Only extracted
-              questions go to the analyzer.
+              <ShieldCheck /> PDFs and photos stay in your browser. Only
+              extracted questions go to the analyzer.
             </div>
             <Overview key={report.id || "example"} r={report} go={go} preview />
           </>
@@ -280,9 +292,11 @@ function App() {
         <Modal close={() => setHelp(false)} title="How it works">
           <h3>1. Add papers from one subject</h3>
           <p>
-            Use text PDFs with numbered questions, one paper per file. Check the
-            extracted questions and marks before sending them. Avoid personal
-            details. Scanned images need OCR first.
+            Drop a text PDF or a clear photo of printed English questions. You
+            can also paste a screenshot. Use JPG, PNG or WebP and keep the page
+            upright. For a multi-page exam, add the photos in order and select
+            the option to count them together. Check the extracted questions and
+            marks and remove personal details before analysis.
           </p>
           <h3>2. Review patterns</h3>
           <p>
@@ -313,22 +327,70 @@ function Upload({ show }) {
     [busy, setBusy] = state(""),
     [drag, setDrag] = state(false),
     [name, setName] = state(""),
+    [combine, setCombine] = state(false),
     [local, setLocal] = state(false);
+  const photoCount = files.filter((f) => f.photo).length;
+  useEffect(() => {
+    if (photoCount < 2) setCombine(false);
+  }, [photoCount]);
+  const papers = papersFromFiles(files, combine && photoCount > 1);
+  const pending = useRef(null);
+  useEffect(
+    () => () => {
+      pending.current?.stop();
+    },
+    [],
+  );
+  useEffect(() => {
+    function paste(event) {
+      if (
+        busy ||
+        document.querySelector("dialog[open]") ||
+        event.target.closest?.("textarea,input,[contenteditable]")
+      )
+        return;
+      const images = Array.from(event.clipboardData?.files || []).filter((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (images.length) {
+        event.preventDefault();
+        add(images);
+      }
+    }
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  });
   const count = files.reduce((n, f) => n + f.qs.length, 0);
   async function add(list) {
-    if (busy || !list.length) return;
-    setError("");
     setDrag(false);
+    if (busy || !list.length || pending.current) return;
+    setError("");
     if (list.length + files.length > 10)
-      return setError("Choose up to 10 PDFs.");
+      return setError("Choose up to 10 files in total.");
     let next = [...files],
-      errors = [];
+      errors = [],
+      reader,
+      stopped = false;
+    pending.current = {
+      stop() {
+        stopped = true;
+        reader?.close();
+      },
+    };
     for (const f of list) {
+      if (stopped) break;
       try {
-        setBusy("Reading " + f.name);
-        if (next.some((p) => p.name === f.name))
-          throw Error("Already added. Use a unique filename.");
-        const qs = await readPaper(f);
+        const photo = fileKind(f) === "photo";
+        const label = uniqueName(f.name, next);
+        setBusy("Reading " + label + "…");
+        if (photo && !reader) {
+          const { photoReader } = await import("./photo");
+          if (stopped) break;
+          reader = photoReader(setBusy);
+        }
+        const qs = photo
+          ? photoQuestions(await reader.read(f))
+          : await readPaper(f);
         if (
           next.some(
             (p) =>
@@ -336,11 +398,16 @@ function Upload({ show }) {
           )
         )
           throw Error("These questions are already in another paper.");
-        next.push({ name: f.name, qs });
+        next.push({ name: label, qs, photo });
       } catch (e) {
-        errors.push(f.name + " · " + e.message);
+        errors.push(
+          f.name + " · " + (e.message || "Could not read this file."),
+        );
       }
     }
+    if (stopped) return;
+    reader?.close();
+    pending.current = null;
     setFiles(next);
     setError(errors.join(" "));
     setBusy("");
@@ -354,7 +421,7 @@ function Upload({ show }) {
   }
   async function analyze() {
     setError("");
-    const qs = files.flatMap((f, paper) => f.qs.map((q) => ({ ...q, paper })));
+    const qs = papers.flatMap((f, paper) => f.qs.map((q) => ({ ...q, paper })));
     if (qs.some((q) => q.text.trim().length < 5))
       return setError("Each question needs at least five characters.");
     setBusy(
@@ -377,8 +444,8 @@ function Upload({ show }) {
       }
       show({
         id: Date.now(),
-        name: name.trim() || files[0].name.replace(/\.pdf$/i, ""),
-        files: files.map((f) => f.name),
+        name: name.trim() || files[0].name.replace(/\.[^.]+$/, ""),
+        files: papers.map((f) => f.name),
         engine: result.engine,
         groups: group(qs, result),
       });
@@ -394,7 +461,7 @@ function Upload({ show }) {
     <div className={"uploader " + (files.length ? "loaded" : "")}>
       <input
         type="file"
-        accept="application/pdf,.pdf"
+        accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,.jpeg,.jpg,.png,.webp"
         hidden
         ref={input}
         multiple
@@ -420,8 +487,8 @@ function Upload({ show }) {
         {!files.length ? (
           <>
             <img src="/upload.svg" width="108" alt="" />
-            <strong>Drop your question papers here</strong>
-            <span>PDF only · Up to 10 files · 10 MB each</span>
+            <strong>Drop PDFs or photos here</strong>
+            <span>PDF, JPG, PNG, WebP · Up to 10 files · 10 MB each</span>
             <b className="primary">
               <Plus /> Browse files
             </b>
@@ -444,11 +511,28 @@ function Upload({ show }) {
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
+          {photoCount > 0 && (
+            <p className="photoNote">
+              Check the text and marks before analysis. Clear, upright photos of
+              printed questions work best.
+            </p>
+          )}
+          {photoCount > 1 && (
+            <label>
+              <input
+                type="checkbox"
+                checked={combine}
+                onChange={(e) => setCombine(e.target.checked)}
+              />
+              Count all photos as pages of one paper
+            </label>
+          )}
           {files.map((f, i) => (
-            <details key={f.name}>
+            <details key={f.name} open={f.photo || undefined}>
               <summary>
-                <FileText />
-                {f.name} · {f.qs.length} questions <ChevronDown />
+                {f.photo ? <PhotoIcon /> : <FileText />}
+                {f.name} · {f.qs.length}{" "}
+                {f.qs.length === 1 ? "question" : "questions"} <ChevronDown />
               </summary>
               {f.qs.map((q, j) => (
                 <div className="edit" key={j}>
@@ -521,7 +605,7 @@ function Upload({ show }) {
             Expand a file to review the questions.{" "}
             {count > 300
               ? "Remove questions to stay under 300."
-              : files.length < 2
+              : papers.length < 2
                 ? "Add another paper to find repeats."
                 : ""}
           </p>
@@ -538,7 +622,8 @@ function Upload({ show }) {
             disabled={count > 300}
             onClick={analyze}
           >
-            Analyze {count} questions <ArrowRight />
+            Analyze {count} {count === 1 ? "question" : "questions"}{" "}
+            <ArrowRight />
           </button>
         </fieldset>
       )}
@@ -554,8 +639,10 @@ function Report({ r, go, show }) {
         <div>
           <h1>{r.name}</h1>
           <p>
-            {r.engine} · {r.files.length} papers · {qs.length} questions ·{" "}
-            {groups.length} topics
+            {r.engine} · {r.files.length}{" "}
+            {r.files.length === 1 ? "paper" : "papers"} · {qs.length}{" "}
+            {qs.length === 1 ? "question" : "questions"} · {groups.length}{" "}
+            topics
           </p>
         </div>
         <div className="actions">
@@ -572,7 +659,8 @@ function Report({ r, go, show }) {
         <div>
           <b>Start with {groups[0].name}</b>
           <p>
-            Found in {groups[0].count} of {r.files.length} papers.{" "}
+            Found in {groups[0].count} of {r.files.length}{" "}
+            {r.files.length === 1 ? "paper" : "papers"}.{" "}
             {qs.filter((q) => q.repeat).length} questions across the set have
             possible matches in other papers.
           </p>
@@ -696,7 +784,7 @@ function Overview({ r, go, preview = false, show }) {
                 {g.items.map((q, k) => (
                   <div className="source" key={k}>
                     <small>
-                      {r.files[q.paper]} · p. {q.page} · {marks(q)}{" "}
+                      {q.source || r.files[q.paper]} · p. {q.page} · {marks(q)}{" "}
                       {q.repeat ? " · Possible repeat" : ""}
                     </small>
                     <p>{q.text}</p>
@@ -965,7 +1053,7 @@ function Practice({ r }) {
               ) : (
                 <>
                   <p>
-                    Self-check · {r.files[q.paper]} · p. {q.page}
+                    Self-check · {q.source || r.files[q.paper]} · p. {q.page}
                   </p>
                   {q.answer ? (
                     <div className="answer">{q.answer}</div>
