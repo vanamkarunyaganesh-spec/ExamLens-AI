@@ -42,7 +42,6 @@ import {
   API,
   fileKind,
   uniqueName,
-  photoQuestions,
   papersFromFiles,
   readPaper,
   rank,
@@ -328,11 +327,15 @@ function Upload({ show }) {
     [drag, setDrag] = state(false),
     [name, setName] = state(""),
     [combine, setCombine] = state(false),
+    [checked, setChecked] = state(false),
+    [zoom, setZoom] = state(null),
     [local, setLocal] = state(false);
   const photoCount = files.filter((f) => f.photo).length;
   useEffect(() => {
     if (photoCount < 2) setCombine(false);
   }, [photoCount]);
+  const needsReview = files.some((f) => f.review);
+  const empty = files.some((f) => f.qs.some((q) => q.text.trim().length < 5));
   const papers = papersFromFiles(files, combine && photoCount > 1);
   const pending = useRef(null);
   useEffect(
@@ -388,17 +391,20 @@ function Upload({ show }) {
           if (stopped) break;
           reader = photoReader(setBusy);
         }
-        const qs = photo
-          ? photoQuestions(await reader.read(f))
-          : await readPaper(f);
+        const result = photo
+          ? await reader.read(f)
+          : { qs: await readPaper(f) };
+        if (stopped) break;
+        const { qs } = result;
         if (
+          !result.unreadable &&
           next.some(
             (p) =>
               p.qs.map((x) => x.text).join() === qs.map((x) => x.text).join(),
           )
         )
           throw Error("These questions are already in another paper.");
-        next.push({ name: label, qs, photo });
+        next.push({ name: label, photo, ...result });
       } catch (e) {
         errors.push(
           f.name + " · " + (e.message || "Could not read this file."),
@@ -408,6 +414,7 @@ function Upload({ show }) {
     if (stopped) return;
     reader?.close();
     pending.current = null;
+    setChecked(false);
     setFiles(next);
     setError(errors.join(" "));
     setBusy("");
@@ -420,6 +427,7 @@ function Upload({ show }) {
     );
   }
   async function analyze() {
+    if (needsReview && !checked) return;
     setError("");
     const qs = papers.flatMap((f, paper) => f.qs.map((q) => ({ ...q, paper })));
     if (qs.some((q) => q.text.trim().length < 5))
@@ -513,8 +521,8 @@ function Upload({ show }) {
           />
           {photoCount > 0 && (
             <p className="photoNote">
-              Check the text and marks before analysis. Clear, upright photos of
-              printed questions work best.
+              Photos are straightened automatically. Check the text before
+              analysis. Formulas, diagrams and tables may be missing.
             </p>
           )}
           {photoCount > 1 && (
@@ -534,59 +542,95 @@ function Upload({ show }) {
                 {f.name} · {f.qs.length}{" "}
                 {f.qs.length === 1 ? "question" : "questions"} <ChevronDown />
               </summary>
-              {f.qs.map((q, j) => (
-                <div className="edit" key={j}>
-                  <small>p. {q.page}</small>
-                  <textarea
-                    aria-label="Question text"
-                    value={q.text}
-                    maxLength="1200"
-                    onChange={(e) =>
-                      edit(
-                        i,
-                        f.qs.map((v, k) =>
-                          k === j ? { ...q, text: e.target.value } : v,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    aria-label="Marks"
-                    type="number"
-                    min="0"
-                    max="100"
-                    placeholder="Pts"
-                    value={q.marks || ""}
-                    onChange={(e) =>
-                      edit(
-                        i,
-                        f.qs.map((v, k) =>
-                          k === j
-                            ? {
-                                ...q,
-                                marks: Math.min(
-                                  100,
-                                  Math.max(0, +e.target.value),
-                                ),
-                              }
-                            : v,
-                        ),
-                      )
-                    }
-                  />
-                  <button
-                    aria-label="Remove question"
-                    onClick={() =>
-                      edit(
-                        i,
-                        f.qs.filter((_, k) => k !== j),
-                      )
-                    }
-                  >
-                    <X />
-                  </button>
+              <div className={f.photo ? "scanLayout" : ""}>
+                {f.photo && (
+                  <div className="scanCheck">
+                    <button
+                      className="scanThumb"
+                      aria-label="View full photo"
+                      onClick={() => setZoom(f)}
+                    >
+                      <img alt="" src={f.preview} />
+                      <Search />
+                    </button>
+                    <div>
+                      {f.unreadable ? (
+                        <p role="alert">
+                          Couldn’t read this photo reliably. Type the questions
+                          below or remove the file and try a sharper crop.
+                        </p>
+                      ) : (
+                        <p>
+                          {f.rotated ? "Photo rotated. " : ""}
+                          {f.qs.filter((q) => !q.marks).length || "No"} blank
+                          mark fields.{" "}
+                          {f.review
+                            ? "Check formulas, tables and question breaks against the photo."
+                            : ""}
+                        </p>
+                      )}
+                      <button className="link" onClick={() => setZoom(f)}>
+                        View full photo <ArrowUpRight />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <div className="scanFields">
+                  {f.qs.map((q, j) => (
+                    <div className="edit" key={j}>
+                      <small>{f.photo ? "Q" + (j + 1) : "p. " + q.page}</small>
+                      <textarea
+                        aria-label="Question text"
+                        value={q.text}
+                        maxLength="1200"
+                        onChange={(e) =>
+                          edit(
+                            i,
+                            f.qs.map((v, k) =>
+                              k === j ? { ...q, text: e.target.value } : v,
+                            ),
+                          )
+                        }
+                      />
+                      <input
+                        aria-label="Marks"
+                        type="number"
+                        min="0"
+                        max="100"
+                        placeholder="Pts"
+                        value={q.marks || ""}
+                        onChange={(e) =>
+                          edit(
+                            i,
+                            f.qs.map((v, k) =>
+                              k === j
+                                ? {
+                                    ...q,
+                                    marks: Math.min(
+                                      100,
+                                      Math.max(0, +e.target.value),
+                                    ),
+                                  }
+                                : v,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        aria-label="Remove question"
+                        onClick={() =>
+                          edit(
+                            i,
+                            f.qs.filter((_, k) => k !== j),
+                          )
+                        }
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              </div>
               <div className="spread">
                 <button
                   onClick={() =>
@@ -602,7 +646,9 @@ function Upload({ show }) {
             </details>
           ))}
           <p>
-            Expand a file to review the questions.{" "}
+            {empty
+              ? "Fill in or remove blank questions."
+              : "Review the questions and marks before analysis."}{" "}
             {count > 300
               ? "Remove questions to stay under 300."
               : papers.length < 2
@@ -617,15 +663,30 @@ function Upload({ show }) {
             />{" "}
             Local keyword matching only
           </label>
+          {needsReview && (
+            <label className="photoNote">
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) => setChecked(e.target.checked)}
+              />
+              I checked the photo text and marks.
+            </label>
+          )}
           <button
             className="primary wide"
-            disabled={count > 300}
+            disabled={count > 300 || empty || (needsReview && !checked)}
             onClick={analyze}
           >
             Analyze {count} {count === 1 ? "question" : "questions"}{" "}
             <ArrowRight />
           </button>
         </fieldset>
+      )}
+      {zoom && (
+        <Modal title="Check your photo" close={() => setZoom(null)}>
+          <img className="scanZoom" src={zoom.preview} alt={zoom.name} />
+        </Modal>
       )}
     </div>
   );

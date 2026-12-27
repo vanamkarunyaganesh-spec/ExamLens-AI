@@ -68,3 +68,22 @@ assert.equal(two[1].name, "2023.pdf");
 console.log(
   "Photo inputs, question extraction and multi-page grouping passed.",
 );
+assert.throws(() =>
+  photoQuestions("1. EE 2 Z 5 9 @ 9 = A pie 9 > Wq & * 18 = !! Q vb X #?"),
+);
+assert.throws(() => photoQuestions("1. Define the sampling theorem.", 15));
+const parts = photoQuestions(
+  "1 (a) Explain the working of an amplifier. 2M CO1 L4\n1 (b) A variable is measured in 3M CO2 L3\nthree different experiments. Calculate its mean.\n2 (a) Define current. aM CO1 L4",
+);
+assert.equal(parts.length, 3);
+assert.deepEqual(
+  parts.map((q) => q.marks),
+  [2, 3, null],
+);
+assert.match(parts[1].text, /Calculate its mean/);
+assert.ok(!parts.some((q) => q.text.includes("CO")));
+assert.equal(
+  photoQuestions("1(a) Define current.\n1(b) Define voltage.").length,
+  2,
+);
+console.log("Noise rejection and exam column parsing passed.");

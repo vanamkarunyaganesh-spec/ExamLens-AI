@@ -7,20 +7,73 @@ export function fileKind(file) {
   throw Error("Choose a PDF, JPG, PNG or WebP file.");
 }
 
-export function photoQuestions(text) {
+// A few letters among dozens of stray glyphs must not count as a question.
+function readable(text) {
+  const words = text.match(/[A-Za-z]{3,}/g) || [];
+  const chars = text.replace(/\s/g, "").length;
+  const prose = words.join("").length / Math.max(1, chars);
+  return (
+    (words.length >= 2 &&
+      prose >= 0.34 &&
+      words.some((w) => /[aeiouy]/i.test(w))) ||
+    (/^(define|explain|what|derive|find|solve|list|prove|draw|calculate)\b/i.test(
+      text,
+    ) &&
+      (chars < 36 || prose > 0.22))
+  );
+}
+
+// Many engineering exams put marks, course outcomes and Bloom levels on
+// the first line of each subquestion. Following lines still belong to it.
+const column =
+  /\s+(\d{1,2}|[A-Za-z™]?)\s*M\s*[~|.,\s]*C[CO0][A-Za-z0-9|]?(?:\s*[L1I£]?[A-Za-z0-9|]{1,2}){0,2}\W*$/i;
+const part =
+  /^(?:[Qq]\.?\s*)?(?:\d{1,2}|[ISl])\s*(?:\(\s*[a-h]?\s*\)|[a-h]\)|[.)](?!\d))\s*/i;
+function columnQuestions(lines) {
+  const rows = [];
+  let current;
+  for (const raw of lines) {
+    let line = raw.replace(/^[^\p{L}\d(]+/u, "").trim();
+    const tail = line.match(column);
+    const numbered = part.test(line);
+    if (tail || (numbered && readable(line))) {
+      line = line.replace(column, "").replace(part, "").trim();
+      line = line
+        .replace(/^[^a-z0-9]{1,6}\s*/i, "")
+        .replace(/^([a-z])\s*\(\s*[a-h]\s*\)\s+/i, "");
+      if (!readable(line)) continue;
+      const marks = tail && /^\d+$/.test(tail[1]) ? Number(tail[1]) : null;
+      current = { text: line, marks, page: 1 };
+      rows.push(current);
+    } else if (current && (readable(line) || /^[a-z]{4,}[.?]$/i.test(line))) {
+      current.text = (current.text + " " + line).slice(0, 1200);
+    }
+  }
+  return rows;
+}
+export function photoQuestions(text, confidence = 100) {
   const lines = text
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((x) => x.replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  if (!/[a-z]{3}/i.test(text))
+  const columns = lines.filter((l) => column.test(l)).length;
+  const qs =
+    columns >= 2
+      ? columnQuestions(lines)
+      : parse(
+          lines.map((l) => l.replace(/^(\d+)\s*\(([a-h])\)\s*/i, "$1. ($2) ")),
+        );
+  const clean = qs.filter((q) => readable(q.text));
+  if (
+    !Number.isFinite(confidence) ||
+    confidence < 48 ||
+    !clean.length ||
+    clean.length < qs.length / 2
+  )
     throw Error(
-      "No clear text found. Try a brighter, straight-on photo of the printed questions.",
+      "Could not reliably read the questions. Crop the page or try a sharper photo.",
     );
-  const qs = parse(lines);
-  if (qs.length) return qs;
-  throw Error(
-    "No questions found. Crop the photo to show the question numbers and text clearly.",
-  );
+  return clean;
 }
 
 // Multiple camera shots of one exam must only contribute one frequency vote.
