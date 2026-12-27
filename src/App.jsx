@@ -42,6 +42,7 @@ import {
   API,
   fileKind,
   uniqueName,
+  refreshTitles,
   papersFromFiles,
   readPaper,
   rank,
@@ -103,7 +104,7 @@ function Modal({ close, title, children }) {
 function App() {
   const [view, setView] = state("Analyzer"),
     [report, setReport] = state(demo),
-    [history, setHistory] = state(() => read("reports", [])),
+    [history, setHistory] = state(() => read("reports", []).map(refreshTitles)),
     [dark, setDark] = state(() => read("dark", false)),
     [help, setHelp] = state(false),
     [notice, setNotice] = state("");
@@ -251,7 +252,7 @@ function App() {
                 <div className="spread row" key={r.id}>
                   <button onClick={() => go("Report", r)}>
                     <FileText />
-                    {r.name} · {r.files.length} papers ·{" "}
+                    {r.name} · {r.files.length} {r.files.length === 1 ? "paper" : "papers"} ·{" "}
                     {new Date(r.id).toLocaleDateString()}
                   </button>
                   <button
@@ -452,6 +453,7 @@ function Upload({ show }) {
       }
       show({
         id: Date.now(),
+        titleVersion: 2,
         name: name.trim() || files[0].name.replace(/\.[^.]+$/, ""),
         files: papers.map((f) => f.name),
         engine: result.engine,
@@ -718,13 +720,25 @@ function Report({ r, go, show }) {
       <div className="callout">
         <Target />
         <div>
-          <b>Start with {groups[0].name}</b>
-          <p>
-            Found in {groups[0].count} of {r.files.length}{" "}
-            {r.files.length === 1 ? "paper" : "papers"}.{" "}
-            {qs.filter((q) => q.repeat).length} questions across the set have
-            possible matches in other papers.
-          </p>
+          {r.files.length === 1 ? (
+            <>
+              <b>Topics ranked by marks</b>
+              <p>
+                Add another paper to compare recurring questions and topic
+                frequency.
+              </p>
+            </>
+          ) : (
+            <>
+              <b>Start with {groups[0].name}</b>
+              <p>
+                Found in {groups[0].count} of {r.files.length}{" "}
+                {r.files.length === 1 ? "paper" : "papers"}.{" "}
+                {qs.filter((q) => q.repeat).length} questions across the set
+                have possible matches in other papers.
+              </p>
+            </>
+          )}
         </div>
       </div>
       <Overview r={r} go={go} show={show} />
@@ -732,6 +746,8 @@ function Report({ r, go, show }) {
   );
 }
 function Overview({ r, go, preview = false, show }) {
+  const single = r.files.length === 1;
+  const total = all(r).length;
   let groups = rank(r);
   const [expanded, setExpanded] = state(""),
     [query, setQuery] = state(""),
@@ -776,27 +792,29 @@ function Overview({ r, go, preview = false, show }) {
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={only}
-              onChange={() => setOnly(!only)}
-            />{" "}
-            Possible repeats only
-          </label>
+          {!single && (
+            <label>
+              <input
+                type="checkbox"
+                checked={only}
+                onChange={() => setOnly(!only)}
+              />{" "}
+              Possible repeats only
+            </label>
+          )}
         </div>
       )}
       <div className="grid labels">
         <span>Topic</span>
-        <span>Paper frequency</span>
-        <span>Total marks</span>
-        <span>Priority</span>
+        <span>{single ? "Questions" : "Paper frequency"}</span>
+        <span>{single ? "Share" : "Total marks"}</span>
+        <span>{single ? "Marks" : "Priority"}</span>
         <span />
       </div>
       {visible.map((g) => {
         const id = groups.indexOf(g),
           open = expanded === id,
-          ratio = g.count / r.files.length,
+          ratio = single ? g.items.length / total : g.count / r.files.length,
           priority = ratio >= 0.8 ? "High" : ratio >= 0.5 ? "Medium" : "Low";
         return (
           <React.Fragment key={id}>
@@ -813,11 +831,18 @@ function Overview({ r, go, preview = false, show }) {
                 <span className="bar">
                   <span style={{ width: ratio * 100 + "%" }} />
                 </span>
-                {g.count}/{r.files.length}
+                {single ? g.items.length : g.count}/
+                {single ? total : r.files.length}
               </span>
-              <span>{g.marks || "N/A"}</span>
               <span>
-                <b className={"badge " + priority}>{priority}</b>
+                {single ? Math.round(ratio * 100) + "%" : g.marks || "N/A"}
+              </span>
+              <span>
+                {single ? (
+                  <b>{g.marks || "N/A"}</b>
+                ) : (
+                  <b className={"badge " + priority}>{priority}</b>
+                )}
               </span>
               {open ? <ChevronDown /> : <ChevronRight />}
             </button>
@@ -862,8 +887,10 @@ function Overview({ r, go, preview = false, show }) {
       )}
       {!preview && (
         <div className="note">
-          Priority uses paper coverage. High starts at 80%, medium at 50%. Only
-          detected marks are counted, including optional questions.
+          {single
+            ? "Share is the percentage of questions in this topic."
+            : "Priority uses paper coverage. High starts at 80%, medium at 50%."}{" "}
+          Only detected marks are counted, including optional questions.
         </div>
       )}
     </section>

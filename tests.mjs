@@ -87,3 +87,14 @@ assert.equal(
   2,
 );
 console.log("Noise rejection and exam column parsing passed.");
+import { refreshTitles } from "./src/engine.js";
+const prior = {
+  groups: [
+    { name: "Propertie of", items: [{ text: "List properties of variance." }] },
+    { name: "My custom title", items: [{ text: "Define the PDF." }] },
+  ],
+};
+assert.deepEqual(
+  refreshTitles(prior).groups.map((x) => x.name),
+  ["Variance", "My custom title"],
+);

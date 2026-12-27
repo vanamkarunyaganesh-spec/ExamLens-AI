@@ -199,10 +199,90 @@ const words = (s) =>
   (normalize(s).match(/[a-z0-9]{2,}/g) || []).filter(
     (w) => !stop.has(w) && !stop.has(w + "s") && !/^\d+$/.test(w),
   );
+// Prefer explicit course terminology over the first pair of frequent words.
+// Multiple concepts can share a cluster, so preserve distinct terms.
+const terms = [
+  [
+    /\b(moment generating|moment-generating) function/i,
+    "Moment generating functions",
+  ],
+  [/\bcharacteristic function/i, "Characteristic functions"],
+  [
+    /\b(?:density of y|density y\s*=|transformation of random variables)/i,
+    "Random variable transformations",
+  ],
+  [/\b(?:PDF|probability density function)\b/i, "Probability density"],
+  [/\b(?:CDF|cumulative distribution function)\b/i, "Cumulative distribution"],
+  [/\b(?:PMF|probability mass function)\b/i, "Probability mass"],
+  [/\buniform (?:random variable|distribution)/i, "Uniform distribution"],
+  [/\b(?:coins?|heads|tails)\b/i, "Coin tosses"],
+  [
+    /\b(?:balls?|cards?)\b.*\b(?:drawn|draw|drawing)\b/i,
+    "Sampling probability",
+  ],
+  [/\bvariance\b/i, "Variance"],
+  [/\b(?:K[- ]?maps?|Karnaugh maps?)\b/i, "Karnaugh maps"],
+  [/\bflip[- ]flops?\b/i, "Flip-flops"],
+  [/\b(?:multiplexers?|mux)\b/i, "Multiplexers"],
+  [/\bshift registers?\b/i, "Shift registers"],
+  [/\blogic gates?\b/i, "Logic gates"],
+  [/\bsampling theorem\b/i, "Sampling theorem"],
+  [/\bFourier (?:transform|series)\b/i, "Fourier analysis"],
+  [/\bLaplace transform\b/i, "Laplace transforms"],
+  [/\b(?:binary search trees?|BST)\b/i, "Binary search trees"],
+  [/\b(?:linked lists?)\b/i, "Linked lists"],
+];
 function heading(items) {
+  const concepts = new Map();
+  for (const { text } of items) {
+    for (const [regex, label] of terms) {
+      if (!regex.test(text)) continue;
+      concepts.set(label, (concepts.get(label) || 0) + 1);
+      if (label !== "Probability density") break;
+    }
+  }
+  if (concepts.size)
+    return [...concepts]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([name]) => name)
+      .join(" & ");
+  return keywordTitle(items);
+}
+export function refreshTitles(r) {
+  if (r.sample || r.titleVersion) return r;
+  return {
+    ...r,
+    titleVersion: 2,
+    groups: r.groups.map((g) =>
+      g.name === keywordTitle(g.items, true)
+        ? { ...g, name: heading(g.items) }
+        : g,
+    ),
+  };
+}
+function keywordTitle(items, legacy = false) {
   let counts = new Map();
   for (const { text } of items) {
-    const w = words(text);
+    const w = legacy
+      ? words(text)
+      : (text.toLowerCase().match(/[a-z]{3,}/g) || []).filter(
+          (w) =>
+            !stop.has(w) &&
+            ![
+              "properties",
+              "prove",
+              "this",
+              "that",
+              "has",
+              "expression",
+              "determine",
+              "such",
+              "these",
+              "from",
+              "through",
+            ].includes(w),
+        );
     const tokens = [...w, ...w.slice(1).map((v, i) => w[i] + " " + v)];
     for (const t of new Set(tokens)) counts.set(t, (counts.get(t) || 0) + 1);
   }
